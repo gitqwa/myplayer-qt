@@ -8,6 +8,7 @@
 #include <QPushButton>
 #include <QDebug>
 #include <QWindow>
+#include <QFileDialog>
 
 // FFmpeg 头文件（C 语言接口，必须用 extern "C" 包裹）
 extern "C" {
@@ -66,57 +67,52 @@ Widget::Widget(QWidget *parent)
     , ui(new Ui::Widget)
 {
     ui->setupUi(this);
+    ui->widget_video->installEventFilter(this);
 
-//    QGraphicsScene​ 是容器，存放各种图形项
-//    QGraphicsVideoItem​ 是内容，是具体的视频显示项
-//    QGraphicsView​ 是观察者，负责显示场景内容
-    QMediaPlayer* player = new QMediaPlayer(this);
-    scene = new QGraphicsScene(this);
-    view = new QGraphicsView(scene);
-    videoItem = new QGraphicsVideoItem;
-
-    scene->addItem(videoItem);
-    //videoItem->setRotation(90);
-    videoItem->setSize(view->size());
-
-    QVBoxLayout *lay = new QVBoxLayout(ui->widget_video);
-    lay->setContentsMargins(0,0,0,0);
-    lay->addWidget(view);
-
-    player->setVideoOutput(videoItem);
-    player->setMedia(QMediaContent(QUrl::fromLocalFile("C:\\Users\\nancy\\Desktop\\video_20250809_142850.mp4")));
-
-    // FFmpeg 探测视频信息（与 QMediaPlayer 共存，不影响播放）
-    probeVideoInfo("C:\\Users\\nancy\\Desktop\\video_20250809_142850.mp4");
-
-    // 连接信号，在视频加载后调整大小
-    connect(player, &QMediaPlayer::mediaStatusChanged, this,
-            [=](QMediaPlayer::MediaStatus status) {
-        if (status == QMediaPlayer::LoadedMedia) {
-            // 设置视频项大小为场景大小
-            //videoItem->setSize(scene->sceneRect().size());
-            mIsReady = true;
-        }
+    mDecoder = new VideoDecoder(this);
+    connect(mDecoder, &VideoDecoder::frameReady, this, [=](const QImage &frame)
+    {
+        mCurrentFrame = frame;
+        ui->widget_video->update();
     });
-
-    connect(ui->btn_start, &QPushButton::clicked, this, [=](){
-        qDebug() << "status before click start: " << player->state() << "isready: " << mIsReady;
-        if(!mIsReady)
-            return;
-        if(player->state() == QMediaPlayer::StoppedState || player->state() == QMediaPlayer::PausedState)
+    connect(ui->btn_start, &QPushButton::clicked, this, [=]()
+    {
+        if(mDecoder->getState() != VideoDecoder::PlayingState)
         {
-            videoItem->setSize(view->viewport()->size());
-            player->play();
+            if(!mIsFileOpened)
+            {
+                QString filename = QFileDialog::getOpenFileName(this, "open", "", "*.mp4");
+                if(!filename.isEmpty() && mDecoder->openFile(filename))
+                {
+                    qDebug() << "open filename: " << filename;
+                    ui->btn_start->setText("paused");
+                    mDecoder->play();
+                    mIsFileOpened = true;
+                }
+            }
+            else
+            {
+                ui->btn_start->setText("paused");
+                mDecoder->play();
+            }
         }
-
-    });
-    connect(ui->btn_stop, &QPushButton::clicked, this, [=](){
-        qDebug() << "status before click stop: " << player->state();
-        if(player->state() == QMediaPlayer::PlayingState)
+        else
         {
-            player->pause();
+            ui->btn_start->setText("start");
+            mDecoder->pause();
         }
     });
+    connect(ui->btn_stop, &QPushButton::clicked, this, [=]()
+    {
+        if(mDecoder->getState() != VideoDecoder::StoppedState)
+        {
+            ui->btn_start->setText("start");
+            mDecoder->stop();
+            mCurrentFrame = QImage();
+            ui->widget_video->update();
+        }
+    });
+
 }
 
 Widget::~Widget()
@@ -124,38 +120,31 @@ Widget::~Widget()
     delete ui;
 }
 
-void Widget::connectWindowStateSignals()
+bool Widget::eventFilter(QObject *watched, QEvent *event)
 {
-    if(!mConnect)
+    if(watched == ui->widget_video && event->type() == QEvent::Paint)
     {
-        connect(windowHandle(), &QWindow::windowStateChanged, this, [=](const Qt::WindowState &state)
-        {
-            switch(state)
-            {
-            case Qt::WindowNoState:
-                qDebug() << "normal window";
-                break;
-            case Qt::WindowMinimized:
-                qDebug() << "窗口状态: 最小化 (WindowMinimized)";
-                break;
-            case Qt::WindowMaximized:
-                qDebug() << "窗口状态: 最大化 (WindowMaximized)";
-                break;
-            case Qt::WindowFullScreen:
-                qDebug() << "窗口状态: 全屏 (WindowFullScreen)";
-                break;
-            }
-            videoItem->setSize(view->viewport()->size());
-        });
-        mConnect = true;
-        qDebug() << "窗口状态信号连接成功";
-    }
-}
+        QPainter painter(ui->widget_video);
+        painter.fillRect(ui->widget_video->rect(), Qt::black);
 
-void Widget::showEvent(QShowEvent *event)
-{
-    if(!mConnect)
-        connectWindowStateSignals();
-    QWidget::showEvent(event);
+        if(mDecoder->getState() != VideoDecoder::StoppedState)
+        {
+            if(!mCurrentFrame.isNull())
+            {
+                QSize targetSize = mCurrentFrame.size().scaled(ui->widget_video->size(), Qt::KeepAspectRatio);
+                QRect targetRect(QPoint(0,0), targetSize);
+                targetRect.moveCenter(ui->widget_video->rect().center());
+                painter.drawImage(targetRect, mCurrentFrame);
+            }
+        }
+        else
+        {
+            painter.setPen(Qt::white);
+            painter.setFont(QFont("Arial", 12, QFont::Bold));
+            painter.drawText(ui->widget_video->rect(), Qt::AlignCenter, "STOPPED");
+        }
+        return true;
+    }
+    return false;
 }
 

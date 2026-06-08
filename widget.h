@@ -5,6 +5,7 @@
 #include <QGraphicsView>
 #include <QGraphicsScene>
 #include <QGraphicsVideoItem>
+#include "videodecoder.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class Widget; }
@@ -18,14 +19,20 @@ public:
     Widget(QWidget *parent = nullptr);
     ~Widget();
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
-    void connectWindowStateSignals();
-    void showEvent(QShowEvent *event);
     Ui::Widget *ui;
     bool mIsReady = false;
     bool mConnect =false;
     QGraphicsScene* scene ;
     QGraphicsView* view ;
     QGraphicsVideoItem* videoItem;
+
+    VideoDecoder *mDecoder = nullptr;
+    QImage mCurrentFrame;
+    bool   mIsFileOpened = false;
+
 };
 #endif // WIDGET_H
