@@ -9,6 +9,7 @@
 #include <QDebug>
 #include <QWindow>
 #include <QFileDialog>
+#include <QPainter>
 
 // FFmpeg 头文件（C 语言接口，必须用 extern "C" 包裹）
 extern "C" {
@@ -77,11 +78,16 @@ Widget::Widget(QWidget *parent)
     });
 
     mAudioDecoder = new AudioDecoder(this);
-    mAudioPlayer = new AudioPlayer(this);
-    connect(mAudioDecoder, &AudioDecoder::audioDataReady, this, [=](const QByteArray &pcmData)
-    {
-        mAudioPlayer->play(pcmData);
-    });
+
+    // 把 AudioPlayer 放到独立线程，避免 msleep 阻塞主线程导致视频卡顿
+    mAudioThread = new QThread(this);
+    mAudioPlayer = new AudioPlayer();          // 不能设 parent，否则无法 moveToThread
+    mAudioPlayer->moveToThread(mAudioThread);
+    mAudioThread->start();
+    connect(mAudioThread, &QThread::finished, mAudioPlayer, &QObject::deleteLater);
+    connect(mAudioDecoder, &AudioDecoder::audioDataReady,
+            mAudioPlayer, &AudioPlayer::play,
+            Qt::QueuedConnection);
 
     connect(ui->btn_start, &QPushButton::clicked, this, [=]()
     {
@@ -107,6 +113,11 @@ Widget::Widget(QWidget *parent)
 
 Widget::~Widget()
 {
+    if(mAudioThread && mAudioThread->isRunning())
+    {
+        mAudioThread->quit();
+        mAudioThread->wait();
+    }
     delete ui;
 }
 
@@ -170,7 +181,8 @@ void Widget::stop()
     ui->btn_start->setText("start");
     mVideoDecoder->stop();
     mAudioDecoder->stop();
-    mAudioPlayer->stop();
+    // AudioPlayer 在子线程，用 invokeMethod 跨线程调用 stop
+    QMetaObject::invokeMethod(mAudioPlayer, "stop", Qt::QueuedConnection);
     mCurrentFrame = QImage();
     ui->widget_video->update();
 }

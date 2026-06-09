@@ -2,9 +2,7 @@
 #define WIDGET_H
 
 #include <QWidget>
-#include <QGraphicsView>
-#include <QGraphicsScene>
-#include <QGraphicsVideoItem>
+#include <QThread>
 #include "videodecoder.h"
 #include "audiodecoder.h"
 #include "audioPlayer.h"
@@ -32,17 +30,13 @@ private:
 
 private:
     Ui::Widget *ui;
-    bool mIsReady = false;
-    bool mConnect =false;
-    QGraphicsScene* scene ;
-    QGraphicsView* view ;
-    QGraphicsVideoItem* videoItem;
 
     VideoDecoder *mVideoDecoder = nullptr;
     AudioDecoder *mAudioDecoder = nullptr;
-    AudioPlayer *mAudioPlayer = nullptr;
+    AudioPlayer  *mAudioPlayer  = nullptr;
+    QThread      *mAudioThread  = nullptr;
+
     QImage mCurrentFrame;
     bool   mIsFileOpened = false;
-
 };
 #endif // WIDGET_H
