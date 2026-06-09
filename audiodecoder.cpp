@@ -1,0 +1,284 @@
+#include "audiodecoder.h"
+#include <QDebug>
+
+extern "C" {
+#include <libavutil/time.h>
+#include <libavutil/opt.h>
+#include <libavutil/channel_layout.h>
+}
+
+AudioDecoder::AudioDecoder(QObject *parent)
+    : QThread{parent}
+{
+
+}
+
+AudioDecoder::~AudioDecoder()
+{
+    close();
+}
+
+bool AudioDecoder::openFile(const QString &filename)
+{
+    close();
+    mFileName = filename;
+
+    mFormatCtx = avformat_alloc_context();
+    if(!mFormatCtx)
+    {
+        qDebug() <<"cannot allocate audio format context";
+        return false;
+    }
+    if(avformat_open_input(&mFormatCtx, filename.toUtf8().constData(), nullptr, nullptr) < 0)
+    {
+        qDebug() << "open audio file fail " << filename;
+        return false;
+    }
+    if(avformat_find_stream_info(mFormatCtx, nullptr) < 0)
+    {
+        qDebug() << "cannot find audio streams: " << filename;
+    }
+
+    mAudioStreamIndex = -1;
+    for(unsigned int index = 0; index < mFormatCtx->nb_streams; index++)
+    {
+        if(mFormatCtx->streams[index]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
+        {
+            mAudioStreamIndex = index;
+            break;
+        }
+    }
+    if(mAudioStreamIndex == -1)
+    {
+        qDebug() << "audio stream not exist";
+        return false;
+    }
+    if(!initAudio())
+    {
+        return false;
+    }
+    qDebug() << "finish open audio file";
+    return true;
+}
+
+void AudioDecoder::close()
+{
+    wait();
+    cleanup();
+}
+
+void AudioDecoder::play()
+{
+    QMutexLocker lock(&mStateMutex);
+    switch(mCurrentState)
+    {
+        case StoppedState:
+        {
+            mCurrentState = PlayingState;
+            mIsRunning = true;
+            start();
+            break;
+        }
+        case PausedState:
+        {
+            mCurrentState = PlayingState;
+            break;
+        }
+        case PlayingState:
+        {
+            break;
+        }
+    }
+}
+
+void AudioDecoder::pause()
+{
+     QMutexLocker lock(&mStateMutex);
+    if(mCurrentState == PlayingState)
+        mCurrentState = PausedState;
+}
+
+void AudioDecoder::stop()
+{
+    mIsRunning = false;
+    wait();
+}
+
+void AudioDecoder::setState(PlayerState state)
+{
+    mCurrentState = state;
+}
+
+AudioDecoder::PlayerState AudioDecoder::getState()
+{
+    return mCurrentState;
+}
+
+void AudioDecoder::run()
+{
+    AVPacket *packet = av_packet_alloc();
+    AVFrame *frame = av_frame_alloc();
+    if(!packet || ! frame)
+    {
+        qDebug() << "cannot alloc audio packet/frame";
+        return;
+    }
+    mStartTime = av_gettime();
+    while(mIsRunning)
+    {
+        {
+            QMutexLocker lock(&mStateMutex);
+            if(mCurrentState == PausedState)
+            {
+                av_usleep(100000);
+                continue;
+            }
+            if(mCurrentState == StoppedState)
+            {
+                break;
+            }
+        }
+        int ret = av_read_frame(mFormatCtx, packet);
+        if(ret < 0)
+        {
+            if(ret == AVERROR_EOF)
+            {
+                av_seek_frame(mFormatCtx, mAudioStreamIndex, 0, AVSEEK_FLAG_BACKWARD);
+                continue;
+            }
+            break;
+        }
+        // Bug1修复：只有音频流才送包+收帧，整个逻辑放在 if 内
+        if(packet->stream_index == mAudioStreamIndex)
+        {
+            ret = avcodec_send_packet(mAudioCodecCtx, packet);
+            if(ret < 0)
+            {
+                av_packet_unref(packet);
+                continue;
+            }
+
+            while(true)
+            {
+                ret = avcodec_receive_frame(mAudioCodecCtx, frame);
+                if(ret == AVERROR(EAGAIN) || ret == AVERROR_EOF)
+                    break;
+                if(ret < 0)
+                {
+                    qDebug() << "decode error";
+                    break;
+                }
+
+                // Bug3修复：内层循环也检查暂停/停止状态
+                {
+                    QMutexLocker lock(&mStateMutex);
+                    if(mCurrentState == PausedState || mCurrentState == StoppedState)
+                    {
+                        av_frame_unref(frame);
+                        break;
+                    }
+                }
+
+                int64_t delay = swr_get_delay(mSwrCtx, frame->sample_rate);
+                int64_t out_samples = av_rescale_rnd(delay + frame->nb_samples,
+                                                     44100, frame->sample_rate, AV_ROUND_UP);
+
+                // Bug2修复：buffer 大小用 AV_SAMPLE_FMT_S16（交错格式），与 swr 输出目标一致
+                int out_buffer_size = av_samples_get_buffer_size(nullptr, 2,
+                                                                 static_cast<int>(out_samples),
+                                                                 AV_SAMPLE_FMT_S16, 1);
+                if(out_buffer_size < 0)
+                {
+                    qDebug() << "get audio resample buffer failed";
+                    av_frame_unref(frame);
+                    continue;
+                }
+
+                QByteArray pcmData(out_buffer_size, 0);
+                uint8_t *outputBuffer = reinterpret_cast<uint8_t*>(pcmData.data());
+
+                // resample：S16 交错格式，输出单缓冲区
+                int converted_samples = swr_convert(
+                            mSwrCtx, &outputBuffer, static_cast<int>(out_samples),
+                            (const uint8_t**)frame->data, frame->nb_samples);
+
+                if(converted_samples > 0)
+                {
+                    // 2声道 * sizeof(int16_t) = 每帧实际字节数
+                    int actual_size = converted_samples * 2 * static_cast<int>(sizeof(int16_t));
+                    pcmData.resize(actual_size);
+                    emit audioDataReady(pcmData);
+                }
+                av_frame_unref(frame);
+            }
+        }
+        av_packet_unref(packet);
+    }
+    av_frame_unref(frame);
+    av_packet_unref(packet);
+}
+
+bool AudioDecoder::initAudio()
+{
+    AVStream *audioStream = mFormatCtx->streams[mAudioStreamIndex];
+    AVCodecParameters *codecParam = audioStream->codecpar;
+    const AVCodec* codec = avcodec_find_decoder(codecParam->codec_id);
+    if(codec == nullptr)
+    {
+        qDebug() << "cannot find audio codec";
+        return false;
+    }
+    mAudioCodecCtx = avcodec_alloc_context3(codec);
+    if(avcodec_parameters_to_context(mAudioCodecCtx, codecParam) < 0)
+    {
+        qDebug() << "fail to get audio codec context";
+        return false;
+    }
+    if(avcodec_open2(mAudioCodecCtx, codec, nullptr) < 0)
+    {
+        qDebug() << "fail to open audio codec";
+        return false;
+    }
+    //获取声道布局
+    AVChannelLayout in_ch_layout;
+    av_channel_layout_default(&in_ch_layout, mAudioCodecCtx->ch_layout.nb_channels);
+    AVChannelLayout out_ch_layout = AV_CHANNEL_LAYOUT_STEREO;
+    mSwrCtx = swr_alloc();
+    if(!mSwrCtx)
+    {
+        qDebug() << "cannot alloc swrctx";
+        return false;
+    }
+    int ret = swr_alloc_set_opts2(
+                &mSwrCtx,
+                &out_ch_layout,
+                AV_SAMPLE_FMT_S16,
+                44100,
+                &mAudioCodecCtx->ch_layout,
+                mAudioCodecCtx->sample_fmt,
+                mAudioCodecCtx->sample_rate,
+                0, nullptr);
+    swr_init(mSwrCtx);
+    qDebug() << "finish init audio";
+    return true;
+}
+
+void AudioDecoder::cleanup()
+{
+    stop();
+    if(mSwrCtx)
+    {
+        swr_free(&mSwrCtx);
+        mSwrCtx = nullptr;
+    }
+    if(mAudioCodecCtx)
+    {
+        avcodec_free_context(&mAudioCodecCtx);
+    }
+    if(mFormatCtx)
+    {
+        avformat_close_input(&mFormatCtx);
+        mFormatCtx = nullptr;
+    }
+    mAudioStreamIndex = -1;
+}

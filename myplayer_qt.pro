@@ -26,11 +26,15 @@ LIBS += -L$${FFMPEG_DIR}/lib \
 DEFINES += __STDC_CONSTANT_MACROS
 
 SOURCES += \
+    audioPlayer.cpp \
+    audiodecoder.cpp \
     main.cpp \
     videodecoder.cpp \
     widget.cpp
 
 HEADERS += \
+    audioPlayer.h \
+    audiodecoder.h \
     videodecoder.h \
     widget.h
 

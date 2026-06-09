@@ -69,47 +69,37 @@ Widget::Widget(QWidget *parent)
     ui->setupUi(this);
     ui->widget_video->installEventFilter(this);
 
-    mDecoder = new VideoDecoder(this);
-    connect(mDecoder, &VideoDecoder::frameReady, this, [=](const QImage &frame)
+    mVideoDecoder = new VideoDecoder(this);
+    connect(mVideoDecoder, &VideoDecoder::frameReady, this, [=](const QImage &frame)
     {
         mCurrentFrame = frame;
         ui->widget_video->update();
     });
+
+    mAudioDecoder = new AudioDecoder(this);
+    mAudioPlayer = new AudioPlayer(this);
+    connect(mAudioDecoder, &AudioDecoder::audioDataReady, this, [=](const QByteArray &pcmData)
+    {
+        mAudioPlayer->play(pcmData);
+    });
+
     connect(ui->btn_start, &QPushButton::clicked, this, [=]()
     {
-        if(mDecoder->getState() != VideoDecoder::PlayingState)
+        if(mVideoDecoder->getState() != VideoDecoder::PlayingState)
         {
-            if(!mIsFileOpened)
-            {
-                QString filename = QFileDialog::getOpenFileName(this, "open", "", "*.mp4");
-                if(!filename.isEmpty() && mDecoder->openFile(filename))
-                {
-                    qDebug() << "open filename: " << filename;
-                    ui->btn_start->setText("paused");
-                    mDecoder->play();
-                    mIsFileOpened = true;
-                }
-            }
-            else
-            {
-                ui->btn_start->setText("paused");
-                mDecoder->play();
-            }
+            openFile();
+            play();
         }
         else
         {
-            ui->btn_start->setText("start");
-            mDecoder->pause();
+            pause();
         }
     });
     connect(ui->btn_stop, &QPushButton::clicked, this, [=]()
     {
-        if(mDecoder->getState() != VideoDecoder::StoppedState)
+        if(mVideoDecoder->getState() != VideoDecoder::StoppedState)
         {
-            ui->btn_start->setText("start");
-            mDecoder->stop();
-            mCurrentFrame = QImage();
-            ui->widget_video->update();
+            stop();
         }
     });
 
@@ -127,7 +117,7 @@ bool Widget::eventFilter(QObject *watched, QEvent *event)
         QPainter painter(ui->widget_video);
         painter.fillRect(ui->widget_video->rect(), Qt::black);
 
-        if(mDecoder->getState() != VideoDecoder::StoppedState)
+        if(mVideoDecoder->getState() != VideoDecoder::StoppedState)
         {
             if(!mCurrentFrame.isNull())
             {
@@ -146,5 +136,42 @@ bool Widget::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
     return false;
+}
+
+void Widget::openFile()
+{
+    if(!mIsFileOpened)
+    {
+        QString filename = QFileDialog::getOpenFileName(this, "open", "", "*.mp4");
+        if(!filename.isEmpty() && mVideoDecoder->openFile(filename) && mAudioDecoder->openFile(filename))
+        {
+            qDebug() << "open filename: " << filename;
+            mIsFileOpened = true;
+        }
+    }
+}
+
+void Widget::play()
+{
+    ui->btn_start->setText("paused");
+    mVideoDecoder->play();
+    mAudioDecoder->play();
+}
+
+void Widget::pause()
+{
+    ui->btn_start->setText("start");
+    mVideoDecoder->pause();
+    mAudioDecoder->pause();
+}
+
+void Widget::stop()
+{
+    ui->btn_start->setText("start");
+    mVideoDecoder->stop();
+    mAudioDecoder->stop();
+    mAudioPlayer->stop();
+    mCurrentFrame = QImage();
+    ui->widget_video->update();
 }
 

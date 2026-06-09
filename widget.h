@@ -6,6 +6,8 @@
 #include <QGraphicsScene>
 #include <QGraphicsVideoItem>
 #include "videodecoder.h"
+#include "audiodecoder.h"
+#include "audioPlayer.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class Widget; }
@@ -23,6 +25,12 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    void openFile();
+    void play();
+    void pause();
+    void stop();
+
+private:
     Ui::Widget *ui;
     bool mIsReady = false;
     bool mConnect =false;
@@ -30,7 +38,9 @@ private:
     QGraphicsView* view ;
     QGraphicsVideoItem* videoItem;
 
-    VideoDecoder *mDecoder = nullptr;
+    VideoDecoder *mVideoDecoder = nullptr;
+    AudioDecoder *mAudioDecoder = nullptr;
+    AudioPlayer *mAudioPlayer = nullptr;
     QImage mCurrentFrame;
     bool   mIsFileOpened = false;
 
