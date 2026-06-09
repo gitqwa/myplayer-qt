@@ -31,11 +31,23 @@ AudioPlayer::~AudioPlayer()
 
 void AudioPlayer::play(const QByteArray &data)
 {
-    if(mAudioOutput && !data.isEmpty())
+    if(!mAudioOutput || data.isEmpty())
+        return;
+
+    // QAudioOutput 内部缓冲区满时 write 只会写部分，需要循环写完
+    const char *ptr = data.constData();
+    int remaining = data.size();
+    while(remaining > 0)
     {
-        int64_t written = mAudioOutput->write(data.constData(), data.size());
-        if(written != data.size())
-            qDebug() << "audio is not complete: " << written << "/" << data.size();
+        int written = static_cast<int>(mAudioOutput->write(ptr, remaining));
+        if(written <= 0)
+        {
+            // 缓冲区暂时满了，等 5ms 再重试
+            QThread::msleep(5);
+            continue;
+        }
+        ptr += written;
+        remaining -= written;
     }
 }
 

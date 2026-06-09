@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QAudioOutput>
 #include <QAudioDeviceInfo>
+#include <QThread>
 
 class AudioPlayer : public QObject
 {
