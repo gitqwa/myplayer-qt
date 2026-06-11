@@ -119,7 +119,11 @@ void VideoDecoder::run()
         {
             if(ret == AVERROR_EOF)
             {
+                // Bug8修复：循环播放时重置时间基准，避免第二遍快进
                 av_seek_frame(mFormatCtx, mVideoStreamIndex, 0, AVSEEK_FLAG_BACKWARD);
+                if(mVideoCodecCtx)
+                    avcodec_flush_buffers(mVideoCodecCtx);
+                mStartTime = av_gettime();
                 continue;
             }
             break;
