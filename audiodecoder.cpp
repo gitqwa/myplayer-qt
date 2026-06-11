@@ -32,11 +32,14 @@ bool AudioDecoder::openFile(const QString &filename)
     if(avformat_open_input(&mFormatCtx, filename.toUtf8().constData(), nullptr, nullptr) < 0)
     {
         qDebug() << "open audio file fail " << filename;
+        cleanup();
         return false;
     }
     if(avformat_find_stream_info(mFormatCtx, nullptr) < 0)
     {
         qDebug() << "cannot find audio streams: " << filename;
+        cleanup();
+        return false;
     }
 
     mAudioStreamIndex = -1;
@@ -51,10 +54,12 @@ bool AudioDecoder::openFile(const QString &filename)
     if(mAudioStreamIndex == -1)
     {
         qDebug() << "audio stream not exist";
+        cleanup();
         return false;
     }
     if(!initAudio())
     {
+        cleanup();
         return false;
     }
     qDebug() << "finish open audio file";
@@ -131,9 +136,11 @@ void AudioDecoder::run()
 {
     AVPacket *packet = av_packet_alloc();
     AVFrame *frame = av_frame_alloc();
-    if(!packet || ! frame)
+    if(!packet || !frame)
     {
         qDebug() << "cannot alloc audio packet/frame";
+        if(packet) av_packet_free(&packet);
+        if(frame)  av_frame_free(&frame);
         return;
     }
     mStartTime = av_gettime();
@@ -152,9 +159,9 @@ void AudioDecoder::run()
                 break;
             }
         }
-        if(av_gettime() - printTime > 1000)
+        if(av_gettime() - printTime > 1000000)
         {
-            qDebug() << "====audio deocer running =======, state: " << mCurrentState;
+            qDebug() << "====audio decoder running =======, state: " << mCurrentState;
             printTime = av_gettime();
         }
         int ret = av_read_frame(mFormatCtx, packet);
@@ -226,14 +233,19 @@ void AudioDecoder::run()
                     int actual_size = converted_samples * 2 * static_cast<int>(sizeof(int16_t));
                     pcmData.resize(actual_size);
                     emit audioDataReady(pcmData);
+
+                    // 限速：控制解码速度，防止 PCM 数据在 AudioPlayer 事件队列中无限堆积
+                    // 每帧音频的播放时长（微秒），sleep 90% 让解码略快于播放
+                    int64_t frameDurationUs = (converted_samples * 1000000LL) / 44100;
+                    av_usleep(frameDurationUs * 9 / 10);
                 }
                 av_frame_unref(frame);
             }
         }
         av_packet_unref(packet);
     }
-    av_frame_unref(frame);
-    av_packet_unref(packet);
+    av_frame_free(&frame);
+    av_packet_free(&packet);
 }
 
 bool AudioDecoder::initAudio()

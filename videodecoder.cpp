@@ -18,11 +18,13 @@ bool VideoDecoder::openFile(const QString &fileName)
     if(avformat_open_input(&mFormatCtx, fileName.toUtf8().constData(), nullptr, nullptr) < 0)
     {
         qDebug() << "fail to open file: " << fileName;
+        cleanup();
         return false;
     }
     if(avformat_find_stream_info(mFormatCtx, nullptr) < 0)
     {
         qDebug() << "fail to get stream info: " << fileName;
+        cleanup();
         return false;
     }
     mVideoStreamIndex = -1;
@@ -37,6 +39,7 @@ bool VideoDecoder::openFile(const QString &fileName)
     if(mVideoStreamIndex == -1)
     {
         qDebug() << "fail to get video " << fileName;
+        cleanup();
         return false;
     }
     AVStream *videoStream = mFormatCtx->streams[mVideoStreamIndex];
@@ -300,7 +303,6 @@ void VideoDecoder::cleanup()
     if(mFormatCtx)
     {
         avformat_close_input(&mFormatCtx);
-        avformat_free_context(mFormatCtx);
         mFormatCtx = nullptr;
     }
     mVideoStreamIndex = -1;
