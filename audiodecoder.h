@@ -53,6 +53,12 @@ private:
 
     int64_t mStartTime = 0;
     int64_t mPausedTime = 0;
+
+    // Bug9修复：baseTime 和 audioClock 提升为成员变量，
+    // 使 pause/resume 时可以跨线程调整时间基准
+    int64_t mAudioBaseTime = 0;    // 音频时间基准（微秒）
+    int64_t mAudioClock    = 0;    // 已发送音频的累计时长（微秒）
+
     QMutex mStateMutex;
     bool   mIsRunning = false;
 };

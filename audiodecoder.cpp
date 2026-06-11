@@ -88,6 +88,10 @@ void AudioDecoder::play()
         case PausedState:
         {
             mCurrentState = PlayingState;
+            // Bug9修复：补偿暂停时长，调整音频时间基准
+            // 否则 resume 后 targetTime 远小于当前时间，音频会加速追赶导致不同步
+            int64_t now = av_gettime();
+            mAudioBaseTime += (now - mPausedTime);
             qDebug() << "play: ====audio state: " << mCurrentState;
             break;
         }
@@ -102,7 +106,10 @@ void AudioDecoder::pause()
 {
      QMutexLocker lock(&mStateMutex);
     if(mCurrentState == PlayingState)
+    {
         mCurrentState = PausedState;
+        mPausedTime = av_gettime();   // 记录暂停时刻，用于 resume 时补偿时间基准
+    }
     qDebug() << "pause: ====audio state: " << mCurrentState;
 }
 
@@ -145,8 +152,10 @@ void AudioDecoder::run()
     }
     mStartTime = av_gettime();
     int64_t printTime = mStartTime;
-    int64_t audioClock = 0;      // 已发送音频的累计时长（微秒），用于 pts 同步
-    int64_t baseTime = mStartTime;
+    // Bug9修复：baseTime 和 audioClock 使用成员变量，
+    // 使外部 play()/pause() 可以跨线程调整时间基准
+    mAudioBaseTime = mStartTime;
+    mAudioClock    = 0;
     while(mIsRunning)
     {
         {
@@ -172,6 +181,11 @@ void AudioDecoder::run()
             if(ret == AVERROR_EOF)
             {
                 av_seek_frame(mFormatCtx, mAudioStreamIndex, 0, AVSEEK_FLAG_BACKWARD);
+                if(mAudioCodecCtx)
+                    avcodec_flush_buffers(mAudioCodecCtx);
+                // 循环播放时重置音频时钟和时间基准
+                mAudioBaseTime = av_gettime();
+                mAudioClock = 0;
                 continue;
             }
             break;
@@ -240,7 +254,8 @@ void AudioDecoder::run()
                     int64_t frameDurationUs = (converted_samples * 1000000LL) / 44100;
 
                     // 计算这帧应该在什么时间发送（baseTime + 已累计的音频时长）
-                    int64_t targetTime = baseTime + audioClock;
+                    // Bug9：mAudioBaseTime / mAudioClock 是成员变量，pause/resume 时外部可调整
+                    int64_t targetTime = mAudioBaseTime + mAudioClock;
                     int64_t now = av_gettime();
 
                     // 如果解码跑在了播放时间前面，sleep 等待；如果跑慢了，不 sleep 直接追赶
@@ -256,7 +271,7 @@ void AudioDecoder::run()
                     }
 
                     emit audioDataReady(pcmData);
-                    audioClock += frameDurationUs;
+                    mAudioClock += frameDurationUs;
                 }
                 av_frame_unref(frame);
             }
