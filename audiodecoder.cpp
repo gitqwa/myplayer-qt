@@ -62,6 +62,9 @@ bool AudioDecoder::openFile(const QString &filename)
         cleanup();
         return false;
     }
+    mTotalDuraiton = av_rescale_q(mFormatCtx->streams[mAudioStreamIndex]->duration,
+                                       mFormatCtx->streams[mAudioStreamIndex]->time_base,
+                                       AV_TIME_BASE_Q);
     qDebug() << "finish open audio file";
     return true;
 }
@@ -181,7 +184,6 @@ void AudioDecoder::run()
         }
         if(av_gettime() - printTime > 1000000)
         {
-            qDebug() << "====audio decoder running =======, state: " << mCurrentState;
             printTime = av_gettime();
         }
         int ret = av_read_frame(mFormatCtx, packet);

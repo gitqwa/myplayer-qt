@@ -58,8 +58,6 @@ static void probeVideoInfo(const QString &filePath)
                             .arg(stream->codecpar->sample_rate);
         }
     }
-    qDebug() << "=====================================";
-
     avformat_close_input(&fmtCtx);
 }
 
@@ -91,7 +89,6 @@ Widget::Widget(QWidget *parent)
     connect(mAudioDecoder, &AudioDecoder::audioDataReady,
             mAudioPlayer, &AudioPlayer::play,
             Qt::QueuedConnection);
-
     connect(ui->btn_start, &QPushButton::clicked, this, [=]()
     {
         if(ui->btn_start->text() == "start")
@@ -109,6 +106,10 @@ Widget::Widget(QWidget *parent)
         stop();
     });
 
+    mUpdateTimer = new QTimer(this);
+    mUpdateTimer->setInterval(100);
+    ui->progressBar->setValue(0);
+    connect(mUpdateTimer, &QTimer::timeout, this, &Widget::updateProgressBar);
 }
 
 Widget::~Widget()
@@ -170,6 +171,7 @@ void Widget::play()
     mAudioPlayer->resume();   // 原子写，跨线程安全
     // 恢复声卡输出（投递到 AudioPlayer 所在线程执行）
     QMetaObject::invokeMethod(mAudioPlayer, "resumeSink", Qt::QueuedConnection);
+    mUpdateTimer->start();
 }
 
 void Widget::pause()
@@ -180,6 +182,7 @@ void Widget::pause()
     QMetaObject::invokeMethod(mAudioPlayer, "suspendSink", Qt::QueuedConnection);
     mVideoDecoder->pause();
     mAudioDecoder->pause();
+    mUpdateTimer->stop();
 }
 
 void Widget::stop()
@@ -194,5 +197,41 @@ void Widget::stop()
     QMetaObject::invokeMethod(mAudioPlayer, "stop", Qt::QueuedConnection);
     mCurrentFrame = QImage();
     ui->widget_video->update();
+    mUpdateTimer->stop();
+}
+
+void Widget::updateProgressBar()
+{
+    if(mAudioDecoder->getState() != AudioDecoder::PlayingState)
+        return;
+    int64_t curPos = mAudioDecoder->getAudioClock();
+    int64_t totalDur = mAudioDecoder->getDuration();
+    if(totalDur > 0)
+    {
+        int slideVal = static_cast<int>(curPos*100/totalDur);
+        slideVal = qBound(0, slideVal, 100);
+        qDebug() << "curPos: " << curPos << "  totalDur: " << totalDur << " slideVal: " << slideVal;
+        ui->progressBar->setValue(slideVal);
+        ui->label->setText(formatTime(curPos/1000) + "/" + formatTime(totalDur/1000));
+    }
+}
+
+QString Widget::formatTime(int64_t ms)
+{
+    int totalSeconds = ms / 1000;
+    int hours = totalSeconds / 3600;
+    int minutes = (totalSeconds % 3600) / 60;
+    int seconds = totalSeconds % 60;
+
+    if (hours > 0) {
+        return QString("%1:%2:%3")
+            .arg(hours, 2, 10, QLatin1Char('0'))
+            .arg(minutes, 2, 10, QLatin1Char('0'))
+            .arg(seconds, 2, 10, QLatin1Char('0'));
+    } else {
+        return QString("%1:%2")
+            .arg(minutes, 2, 10, QLatin1Char('0'))
+            .arg(seconds, 2, 10, QLatin1Char('0'));
+    }
 }
 

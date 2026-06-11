@@ -3,6 +3,7 @@
 
 #include <QWidget>
 #include <QThread>
+#include <QTimer>
 #include "videodecoder.h"
 #include "audiodecoder.h"
 #include "audioPlayer.h"
@@ -28,6 +29,10 @@ private:
     void pause();
     void stop();
 
+    //progress bar
+    void updateProgressBar();
+    QString formatTime(int64_t ms);
+
 private:
     Ui::Widget *ui;
 
@@ -38,5 +43,7 @@ private:
 
     QImage mCurrentFrame;
     bool   mIsFileOpened = false;
+
+    QTimer *mUpdateTimer; //for progressbar
 };
 #endif // WIDGET_H

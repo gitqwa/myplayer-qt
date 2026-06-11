@@ -32,6 +32,7 @@ public:
     void pause();
     void stop();
     void setState(PlayerState state);
+    int64_t getDuration(){return mTotalDuraiton;}
     PlayerState getState();
 
     // Bug10：提供当前音频播放时钟（微秒），供 VideoDecoder 做音视频同步
@@ -65,6 +66,7 @@ private:
 
     QMutex mStateMutex;
     bool   mIsRunning = false;
+    int64_t mTotalDuraiton = 0;
 };
 
 #endif // AUDIODECODER_H
