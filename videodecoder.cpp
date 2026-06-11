@@ -1,3 +1,4 @@
+#include "audiodecoder.h"
 #include "videodecoder.h"
 #include <QDebug>
 
@@ -162,12 +163,37 @@ void VideoDecoder::run()
                         int64_t pts = frame->pts;
                         if(pts != AV_NOPTS_VALUE)
                         {
-                            int64_t now = av_gettime();
-                            int64_t timestamp = mStartTime + pts * av_q2d(mTimeBase) * 1000000;
-                            int64_t delay = timestamp - now;
-                            // 只睡眠合理范围内的延时（0~500ms），防止pts偏移导致卡死
-                            if(delay > 0 && delay < 500000)
-                                av_usleep(delay);
+                            int64_t videoPtsUs = pts * av_q2d(mTimeBase) * 1000000;
+
+                            if(mAudioDecoder)
+                            {
+                                // Bug10修复：以音频为主时钟做音视频同步
+                                int64_t audioClockUs = mAudioDecoder->getAudioClock();
+                                int64_t diff = videoPtsUs - audioClockUs;
+
+                                // 视频超前于音频：sleep 等待音频赶上
+                                if(diff > 40000)  // 超前超过 40ms
+                                {
+                                    av_usleep(diff - 40000);
+                                }
+                                // 视频滞后于音频超过 100ms：丢弃该帧
+                                else if(diff < -100000)
+                                {
+                                    av_frame_unref(frame);
+                                    continue;
+                                }
+                                // diff 在 [-100ms, 40ms] 范围内，正常显示
+                            }
+                            else
+                            {
+                                // 没有音频时，回退到系统时间同步
+                                int64_t now = av_gettime();
+                                int64_t timestamp = mStartTime + videoPtsUs;
+                                int64_t delay = timestamp - now;
+                                // 只睡眠合理范围内的延时（0~500ms），防止pts偏移导致卡死
+                                if(delay > 0 && delay < 500000)
+                                    av_usleep(delay);
+                            }
                         }
                         emit frameReady(image);
                     }

@@ -139,6 +139,15 @@ AudioDecoder::PlayerState AudioDecoder::getState()
     return mCurrentState;
 }
 
+int64_t AudioDecoder::getAudioClock()
+{
+    QMutexLocker lock(&mStateMutex);
+    // 返回已发送音频的累计时长（微秒），作为音频主时钟
+    // 注意：此值比声卡实际播放时间略超前（超前量 ≈ QAudioOutput 缓冲区大小），
+    // 对同步精度要求不高的场景已足够
+    return mAudioClock;
+}
+
 void AudioDecoder::run()
 {
     AVPacket *packet = av_packet_alloc();

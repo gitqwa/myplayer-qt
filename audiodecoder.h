@@ -33,6 +33,10 @@ public:
     void stop();
     void setState(PlayerState state);
     PlayerState getState();
+
+    // Bug10：提供当前音频播放时钟（微秒），供 VideoDecoder 做音视频同步
+    int64_t getAudioClock();
+
 signals:
     void audioDataReady(const QByteArray &pcmData);
 protected:

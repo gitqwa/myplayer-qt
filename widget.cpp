@@ -79,6 +79,9 @@ Widget::Widget(QWidget *parent)
 
     mAudioDecoder = new AudioDecoder(this);
 
+    // Bug10：关联音视频解码器，让视频以音频时钟为主时钟做同步
+    mVideoDecoder->setAudioDecoder(mAudioDecoder);
+
     // 把 AudioPlayer 放到独立线程，避免 msleep 阻塞主线程导致视频卡顿
     mAudioThread = new QThread(this);
     mAudioPlayer = new AudioPlayer();          // 不能设 parent，否则无法 moveToThread

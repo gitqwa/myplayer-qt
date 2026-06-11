@@ -15,6 +15,9 @@ extern "C" {
 #include <libavutil/imgutils.h>
 }
 
+// Bug10：前向声明，避免循环包含
+class AudioDecoder;
+
 class VideoDecoder : public QThread
 {
     Q_OBJECT
@@ -36,6 +39,9 @@ public:
     void stop();
     void setState(PlayerState state);
     PlayerState getState();
+
+    // Bug10：设置音频解码器指针，用于音视频同步
+    void setAudioDecoder(AudioDecoder *decoder) { mAudioDecoder = decoder; }
 
 signals:
     void frameReady(const QImage &image);
@@ -62,6 +68,9 @@ private:
     int64_t mStartTime = 0;
     int64_t mPauseTime = 0;
     int64_t mTotalPausedTime = 0;
+
+    // Bug10：音频解码器指针，用于获取音频主时钟做同步
+    AudioDecoder *mAudioDecoder = nullptr;
 };
 
 #endif // VIDEODECODER_H
