@@ -63,7 +63,7 @@ bool AudioDecoder::openFile(const QString &filename)
 
 void AudioDecoder::close()
 {
-    wait();
+    stop();    // stop() 已包含 wait()，这里不再重复 wait
     cleanup();
 }
 
@@ -103,9 +103,15 @@ void AudioDecoder::pause()
 
 void AudioDecoder::stop()
 {
-    QMutexLocker lock(&mStateMutex);
-    mIsRunning = false;
-    mCurrentState = StoppedState;
+    {
+        // 加锁只用来修改状态，修改完立刻释放锁
+        QMutexLocker lock(&mStateMutex);
+        if(mCurrentState == StoppedState)
+            return;
+        mIsRunning = false;
+        mCurrentState = StoppedState;
+    }
+    // 锁释放后再 wait，run() 才能拿到锁正常退出
     wait();
 }
 
@@ -277,7 +283,7 @@ bool AudioDecoder::initAudio()
 
 void AudioDecoder::cleanup()
 {
-    stop();
+    // 注意：cleanup 不再调用 stop()，由 close() 统一调用
     if(mSwrCtx)
     {
         swr_free(&mSwrCtx);

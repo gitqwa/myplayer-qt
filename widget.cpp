@@ -182,10 +182,12 @@ void Widget::pause()
 void Widget::stop()
 {
     ui->btn_start->setText("start");
-    mAudioPlayer->stop();
+    mIsFileOpened = false;
     mVideoDecoder->stop();
     mAudioDecoder->stop();
-    // AudioPlayer 在子线程，用 invokeMethod 跨线程调用 stop
+    // 原子写立刻阻断 play() 的写入（不走事件队列）
+    mAudioPlayer->pause();
+    // 声卡重置投递到 AudioPlayer 所在线程执行
     QMetaObject::invokeMethod(mAudioPlayer, "stop", Qt::QueuedConnection);
     mCurrentFrame = QImage();
     ui->widget_video->update();

@@ -38,9 +38,20 @@ void AudioPlayer::suspendSink()
 
 void AudioPlayer::resumeSink()
 {
-    // 在 AudioPlayer 所在线程调用，恢复声卡输出
-    if(mAudioSink && mAudioSink->state() == QAudio::SuspendedState)
+    if(!mAudioSink) return;
+    QAudio::State state = mAudioSink->state();
+    if(state == QAudio::SuspendedState)
+    {
+        // pause 后 resume：从暂停态恢复
         mAudioSink->resume();
+    }
+    else if(state == QAudio::IdleState || state == QAudio::StoppedState)
+    {
+        // stop 后重新 play：重新启动声卡 IO
+        mAudioOutput = mAudioSink->start();
+        if(!mAudioOutput)
+            qDebug() << "cannot restart audio output in resumeSink";
+    }
 }
 
 void AudioPlayer::play(const QByteArray &data)
@@ -71,12 +82,17 @@ void AudioPlayer::play(const QByteArray &data)
 
 void AudioPlayer::stop()
 {
+    // 先用原子标志阻断新的 play() 写入（不经过事件队列，立刻生效）
+    mPaused.storeRelease(1);
+
     if(mAudioSink)
     {
+        // 停止声卡并重置到 IdleState，下次 resume 时可重新 start()
         mAudioSink->stop();
-        delete mAudioSink;
-        mAudioSink = nullptr;
+        // 重新打开 IO Device，使下次 play() 可以正常写入
+        mAudioOutput = mAudioSink->start();
+        if(!mAudioOutput)
+            qDebug() << "cannot restart audio output after stop";
     }
-    mAudioOutput = nullptr;
     qDebug() << "audio is stopped";
 }

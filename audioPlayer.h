@@ -21,7 +21,7 @@ public:
     // suspendSink/resumeSink 必须在 AudioPlayer 所在线程调用，用 invokeMethod 投递
     Q_INVOKABLE void suspendSink();
     Q_INVOKABLE void resumeSink();
-    void stop();
+    Q_INVOKABLE void stop();
 private:
     QAudioOutput *mAudioSink = nullptr;
     QIODevice *mAudioOutput = nullptr;
