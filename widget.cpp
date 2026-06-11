@@ -91,7 +91,7 @@ Widget::Widget(QWidget *parent)
 
     connect(ui->btn_start, &QPushButton::clicked, this, [=]()
     {
-        if(mVideoDecoder->getState() != VideoDecoder::PlayingState)
+        if(ui->btn_start->text() == "start")
         {
             openFile();
             play();
@@ -103,10 +103,7 @@ Widget::Widget(QWidget *parent)
     });
     connect(ui->btn_stop, &QPushButton::clicked, this, [=]()
     {
-        if(mVideoDecoder->getState() != VideoDecoder::StoppedState)
-        {
-            stop();
-        }
+        stop();
     });
 
 }
@@ -167,11 +164,17 @@ void Widget::play()
     ui->btn_start->setText("paused");
     mVideoDecoder->play();
     mAudioDecoder->play();
+    mAudioPlayer->resume();   // 原子写，跨线程安全
+    // 恢复声卡输出（投递到 AudioPlayer 所在线程执行）
+    QMetaObject::invokeMethod(mAudioPlayer, "resumeSink", Qt::QueuedConnection);
 }
 
 void Widget::pause()
 {
     ui->btn_start->setText("start");
+    mAudioPlayer->pause();    // 原子写，跨线程安全，play() 下次读到直接 return
+    // 暂停声卡输出（投递到 AudioPlayer 所在线程执行，清掉硬件缓冲区里的残余音）
+    QMetaObject::invokeMethod(mAudioPlayer, "suspendSink", Qt::QueuedConnection);
     mVideoDecoder->pause();
     mAudioDecoder->pause();
 }
@@ -179,6 +182,7 @@ void Widget::pause()
 void Widget::stop()
 {
     ui->btn_start->setText("start");
+    mAudioPlayer->stop();
     mVideoDecoder->stop();
     mAudioDecoder->stop();
     // AudioPlayer 在子线程，用 invokeMethod 跨线程调用 stop

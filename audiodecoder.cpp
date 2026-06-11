@@ -76,12 +76,14 @@ void AudioDecoder::play()
         {
             mCurrentState = PlayingState;
             mIsRunning = true;
+            qDebug() << "play: ====audio state: " << mCurrentState;
             start();
             break;
         }
         case PausedState:
         {
             mCurrentState = PlayingState;
+            qDebug() << "play: ====audio state: " << mCurrentState;
             break;
         }
         case PlayingState:
@@ -96,21 +98,26 @@ void AudioDecoder::pause()
      QMutexLocker lock(&mStateMutex);
     if(mCurrentState == PlayingState)
         mCurrentState = PausedState;
+    qDebug() << "pause: ====audio state: " << mCurrentState;
 }
 
 void AudioDecoder::stop()
 {
+    QMutexLocker lock(&mStateMutex);
     mIsRunning = false;
+    mCurrentState = StoppedState;
     wait();
 }
 
 void AudioDecoder::setState(PlayerState state)
 {
+    QMutexLocker lock(&mStateMutex);
     mCurrentState = state;
 }
 
 AudioDecoder::PlayerState AudioDecoder::getState()
 {
+    QMutexLocker lock(&mStateMutex);
     return mCurrentState;
 }
 
@@ -124,6 +131,7 @@ void AudioDecoder::run()
         return;
     }
     mStartTime = av_gettime();
+    int64_t printTime = mStartTime;
     while(mIsRunning)
     {
         {
@@ -137,6 +145,11 @@ void AudioDecoder::run()
             {
                 break;
             }
+        }
+        if(av_gettime() - printTime > 1000)
+        {
+            qDebug() << "====audio deocer running =======, state: " << mCurrentState;
+            printTime = av_gettime();
         }
         int ret = av_read_frame(mFormatCtx, packet);
         if(ret < 0)
@@ -178,7 +191,6 @@ void AudioDecoder::run()
                         break;
                     }
                 }
-
                 int64_t delay = swr_get_delay(mSwrCtx, frame->sample_rate);
                 int64_t out_samples = av_rescale_rnd(delay + frame->nb_samples,
                                                      44100, frame->sample_rate, AV_ROUND_UP);

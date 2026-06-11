@@ -29,8 +29,24 @@ AudioPlayer::~AudioPlayer()
     stop();
 }
 
+void AudioPlayer::suspendSink()
+{
+    // 在 AudioPlayer 所在线程调用，暂停声卡硬件输出，立刻静音
+    if(mAudioSink && mAudioSink->state() == QAudio::ActiveState)
+        mAudioSink->suspend();
+}
+
+void AudioPlayer::resumeSink()
+{
+    // 在 AudioPlayer 所在线程调用，恢复声卡输出
+    if(mAudioSink && mAudioSink->state() == QAudio::SuspendedState)
+        mAudioSink->resume();
+}
+
 void AudioPlayer::play(const QByteArray &data)
 {
+    if(mPaused.loadAcquire())   // 原子读，主线程写入后此处立刻可见
+        return;
     if(!mAudioOutput || data.isEmpty())
         return;
 
@@ -39,6 +55,8 @@ void AudioPlayer::play(const QByteArray &data)
     int remaining = data.size();
     while(remaining > 0)
     {
+        if(mPaused.loadAcquire())  // while 循环中途也检查，避免已入队的帧写一半
+            break;
         int written = static_cast<int>(mAudioOutput->write(ptr, remaining));
         if(written <= 0)
         {

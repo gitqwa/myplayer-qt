@@ -161,10 +161,6 @@ void VideoDecoder::run()
                             // 只睡眠合理范围内的延时（0~500ms），防止pts偏移导致卡死
                             if(delay > 0 && delay < 500000)
                                 av_usleep(delay);
-                            else
-                            {
-                                qDebug() << "timestamp: " << timestamp << " now: " << now << " delay: " << delay;
-                            }
                         }
                         emit frameReady(image);
                     }
