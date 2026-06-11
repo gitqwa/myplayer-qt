@@ -19,6 +19,9 @@ AudioPlayer::AudioPlayer(QObject *parent)
         format = device.preferredFormat();
     }
     mAudioSink = new QAudioOutput(format, this);
+    // Bug7修复：增大缓冲区到 64KB（约 370ms @ 44100Hz 16bit stereo），
+    // 吸收 Windows 线程调度/信号槽传递的 jitter，防止音频 starvation 导致的杂音
+    mAudioSink->setBufferSize(65536);
     mAudioOutput = mAudioSink->start();
     if(!mAudioOutput)
         qDebug() << "cannnot start audio output";

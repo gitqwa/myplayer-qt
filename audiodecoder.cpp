@@ -145,6 +145,8 @@ void AudioDecoder::run()
     }
     mStartTime = av_gettime();
     int64_t printTime = mStartTime;
+    int64_t audioClock = 0;      // 已发送音频的累计时长（微秒），用于 pts 同步
+    int64_t baseTime = mStartTime;
     while(mIsRunning)
     {
         {
@@ -232,12 +234,29 @@ void AudioDecoder::run()
                     // 2声道 * sizeof(int16_t) = 每帧实际字节数
                     int actual_size = converted_samples * 2 * static_cast<int>(sizeof(int16_t));
                     pcmData.resize(actual_size);
-                    emit audioDataReady(pcmData);
 
-                    // 限速：控制解码速度，防止 PCM 数据在 AudioPlayer 事件队列中无限堆积
-                    // 每帧音频的播放时长（微秒），sleep 90% 让解码略快于播放
+                    // Bug7修复：改用音频时钟做 pts 同步限速，替代固定的每帧 sleep 90%
+                    // 计算这帧音频的播放时长
                     int64_t frameDurationUs = (converted_samples * 1000000LL) / 44100;
-                    av_usleep(frameDurationUs * 9 / 10);
+
+                    // 计算这帧应该在什么时间发送（baseTime + 已累计的音频时长）
+                    int64_t targetTime = baseTime + audioClock;
+                    int64_t now = av_gettime();
+
+                    // 如果解码跑在了播放时间前面，sleep 等待；如果跑慢了，不 sleep 直接追赶
+                    if (targetTime > now)
+                    {
+                        int64_t sleepUs = targetTime - now;
+                        // Windows 下 av_usleep 精度约 10~15ms，小于 3ms 的差值不 sleep，
+                        // 靠 QAudioOutput 的缓冲区吸收微小 jitter
+                        if (sleepUs > 3000)
+                        {
+                            av_usleep(sleepUs);
+                        }
+                    }
+
+                    emit audioDataReady(pcmData);
+                    audioClock += frameDurationUs;
                 }
                 av_frame_unref(frame);
             }
