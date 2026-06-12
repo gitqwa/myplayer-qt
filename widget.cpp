@@ -10,6 +10,7 @@
 #include <QWindow>
 #include <QFileDialog>
 #include <QPainter>
+#include <QMouseEvent>
 
 // FFmpeg 头文件（C 语言接口，必须用 extern "C" 包裹）
 extern "C" {
@@ -67,6 +68,7 @@ Widget::Widget(QWidget *parent)
 {
     ui->setupUi(this);
     ui->widget_video->installEventFilter(this);
+    ui->slider->installEventFilter(this);
 
     mVideoDecoder = new VideoDecoder(this);
     connect(mVideoDecoder, &VideoDecoder::frameReady, this, [=](const QImage &frame)
@@ -108,7 +110,7 @@ Widget::Widget(QWidget *parent)
 
     mUpdateTimer = new QTimer(this);
     mUpdateTimer->setInterval(100);
-    ui->progressBar->setValue(0);
+    ui->slider->setValue(0);
     connect(mUpdateTimer, &QTimer::timeout, this, &Widget::updateProgressBar);
 }
 
@@ -146,6 +148,19 @@ bool Widget::eventFilter(QObject *watched, QEvent *event)
             painter.drawText(ui->widget_video->rect(), Qt::AlignCenter, "STOPPED");
         }
         return true;
+    }
+    else if(watched == ui->slider && event->type() == QEvent::MouseButtonPress)
+    {
+        QMouseEvent *mouseEvent = static_cast<QMouseEvent*>(event);
+        if(mouseEvent->button() == Qt::LeftButton)
+        {
+            int64_t range = ui->slider->maximum() - ui->slider->minimum();
+            int64_t pos = ui->slider->minimum() + mouseEvent->pos().x() * range / ui->slider->width();
+            ui->slider->setValue(pos);
+            onProgressBarClicked(pos);//pos in the slide
+            return true;
+        }
+        return QWidget::eventFilter(watched, event);
     }
     return false;
 }
@@ -197,7 +212,18 @@ void Widget::stop()
     QMetaObject::invokeMethod(mAudioPlayer, "stop", Qt::QueuedConnection);
     mCurrentFrame = QImage();
     ui->widget_video->update();
+    ui->slider->setValue(0);
     mUpdateTimer->stop();
+}
+
+void Widget::seekTo(const int64_t &durPos)
+{
+    pause();
+    mVideoDecoder->seek(durPos);
+    mAudioDecoder->seek(durPos);
+    ui->slider->setValue(durPos * 100 / mAudioDecoder->getDuration());
+    ui->label->setText(formatTime(durPos/1000) + "/" + formatTime(mAudioDecoder->getDuration()/1000));
+    play();
 }
 
 void Widget::updateProgressBar()
@@ -210,10 +236,15 @@ void Widget::updateProgressBar()
     {
         int slideVal = static_cast<int>(curPos*100/totalDur);
         slideVal = qBound(0, slideVal, 100);
-        qDebug() << "curPos: " << curPos << "  totalDur: " << totalDur << " slideVal: " << slideVal;
-        ui->progressBar->setValue(slideVal);
+        ui->slider->setValue(slideVal);
         ui->label->setText(formatTime(curPos/1000) + "/" + formatTime(totalDur/1000));
     }
+}
+
+void Widget::onProgressBarClicked(const int64_t &pos)
+{
+    int64_t durPos = mAudioDecoder->getDuration() * pos /100;
+    seekTo(durPos);
 }
 
 QString Widget::formatTime(int64_t ms)

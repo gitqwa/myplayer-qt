@@ -34,6 +34,7 @@ public:
 
     bool openFile(const QString &fileName);
     void close();
+    void seek(const int64_t pos);
     void play();
     void pause();
     void stop();
@@ -71,6 +72,10 @@ private:
 
     // Bug10：音频解码器指针，用于获取音频主时钟做同步
     AudioDecoder *mAudioDecoder = nullptr;
+
+    QMutex  mSeekMutex;
+    bool    mIsSeeking = false;
+    int64_t mSeekPos = 0;
 };
 
 #endif // VIDEODECODER_H

@@ -28,6 +28,7 @@ public:
 
     bool openFile(const QString &filename);
     void close();
+    void seek(const int64_t pos);
     void play();
     void pause();
     void stop();
@@ -67,6 +68,10 @@ private:
     QMutex mStateMutex;
     bool   mIsRunning = false;
     int64_t mTotalDuraiton = 0;
+
+    QMutex mSeekMutex;
+    bool   mIsSeeking = false;
+    int64_t mSeekPos = 0;//us
 };
 
 #endif // AUDIODECODER_H

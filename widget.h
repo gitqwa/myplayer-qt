@@ -30,7 +30,9 @@ private:
     void stop();
 
     //progress bar
+    void seekTo(const int64_t &pos);
     void updateProgressBar();
+    void onProgressBarClicked(const int64_t &pos);
     QString formatTime(int64_t ms);
 
 private:

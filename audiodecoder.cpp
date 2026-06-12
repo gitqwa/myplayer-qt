@@ -75,6 +75,13 @@ void AudioDecoder::close()
     cleanup();
 }
 
+void AudioDecoder::seek(const int64_t pos)
+{
+    QMutexLocker lock(&mSeekMutex);
+    mIsSeeking = true;
+    mSeekPos = pos;
+}
+
 void AudioDecoder::play()
 {
     QMutexLocker lock(&mStateMutex);
@@ -180,6 +187,17 @@ void AudioDecoder::run()
             if(mCurrentState == StoppedState)
             {
                 break;
+            }
+        }
+        {
+            QMutexLocker lock(&mSeekMutex);
+            if(mIsSeeking)
+            {
+                int64_t targetPts = av_rescale_q(mSeekPos, AV_TIME_BASE_Q, mFormatCtx->streams[mAudioStreamIndex]->time_base);
+                av_seek_frame(mFormatCtx, mAudioStreamIndex, targetPts, AVSEEK_FLAG_BACKWARD);
+                avcodec_flush_buffers(mAudioCodecCtx);
+                mIsSeeking = false;
+                qDebug() << "seek audio to " << mSeekPos;
             }
         }
         if(av_gettime() - printTime > 1000000)

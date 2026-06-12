@@ -115,6 +115,17 @@ void VideoDecoder::run()
                 break;
             }
         }
+        {
+            QMutexLocker lock(&mSeekMutex);
+            if(mIsSeeking)
+            {
+                int64_t targetPos = av_rescale_q(mSeekPos, AV_TIME_BASE_Q, mFormatCtx->streams[mVideoStreamIndex]->time_base);
+                av_seek_frame(mFormatCtx, mVideoStreamIndex, targetPos, AVSEEK_FLAG_BACKWARD);
+                avcodec_flush_buffers(mVideoCodecCtx);
+                mIsSeeking = false;
+                qDebug() << "seek video to " << mSeekPos;
+            }
+        }
         int ret = av_read_frame(mFormatCtx, packet);
         if(ret < 0)
         {
@@ -237,6 +248,13 @@ void VideoDecoder::close()
     mIsRunning = false;
     wait();
     cleanup();
+}
+
+void VideoDecoder::seek(const int64_t pos)
+{
+    QMutexLocker lock(&mSeekMutex);
+    mIsSeeking = true;
+    mSeekPos = pos;
 }
 
 void VideoDecoder::play()
