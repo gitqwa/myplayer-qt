@@ -33,6 +33,9 @@ private:
     void seekTo(const int64_t &pos);
     void updateProgressBar();
     void onProgressBarClicked(const int64_t &pos);
+    void onProgressBarPressed();
+    void onProgressBarMoved(const int64_t &pos);
+    void onProgressBarRleased();
     QString formatTime(int64_t ms);
 
 private:
@@ -47,5 +50,6 @@ private:
     bool   mIsFileOpened = false;
 
     QTimer *mUpdateTimer; //for progressbar
+    bool   mIsSeeking = false;
 };
 #endif // WIDGET_H

@@ -11,6 +11,7 @@
 #include <QFileDialog>
 #include <QPainter>
 #include <QMouseEvent>
+#include <QStyleOptionSlider>
 
 // FFmpeg 头文件（C 语言接口，必须用 extern "C" 包裹）
 extern "C" {
@@ -112,6 +113,10 @@ Widget::Widget(QWidget *parent)
     mUpdateTimer->setInterval(100);
     ui->slider->setValue(0);
     connect(mUpdateTimer, &QTimer::timeout, this, &Widget::updateProgressBar);
+
+    connect(ui->slider, &QSlider::sliderPressed, this, &Widget::onProgressBarPressed);
+    connect(ui->slider, &QSlider::sliderReleased, this, &Widget::onProgressBarRleased);
+    connect(ui->slider, &QSlider::sliderMoved, this, &Widget::onProgressBarMoved);
 }
 
 Widget::~Widget()
@@ -154,13 +159,41 @@ bool Widget::eventFilter(QObject *watched, QEvent *event)
         QMouseEvent *mouseEvent = static_cast<QMouseEvent*>(event);
         if(mouseEvent->button() == Qt::LeftButton)
         {
-            int64_t range = ui->slider->maximum() - ui->slider->minimum();
-            int64_t pos = ui->slider->minimum() + mouseEvent->pos().x() * range / ui->slider->width();
-            ui->slider->setValue(pos);
-            onProgressBarClicked(pos);//pos in the slide
-            return true;
+            // 手动构造 QStyleOptionSlider，计算滑块(handle)的矩形区域
+            // initStyleOption 是 protected，不能调用，需手动填充关键字段
+            QStyleOptionSlider opt;
+            opt.initFrom(ui->slider);
+            opt.rect         = ui->slider->rect();
+            opt.orientation  = ui->slider->orientation();
+            opt.minimum      = ui->slider->minimum();
+            opt.maximum      = ui->slider->maximum();
+            opt.sliderPosition = ui->slider->sliderPosition();
+            opt.sliderValue    = ui->slider->value();
+            opt.pageStep       = ui->slider->pageStep();
+            opt.singleStep     = ui->slider->singleStep();
+            opt.tickPosition   = (QSlider::TickPosition)ui->slider->tickPosition();
+            opt.tickInterval   = ui->slider->tickInterval();
+            opt.upsideDown     = false;
+            opt.subControls    = QStyle::SC_SliderHandle;
+            opt.activeSubControls = QStyle::SC_None;
+
+            QRect handleRect = ui->slider->style()->subControlRect(
+                QStyle::CC_Slider, &opt, QStyle::SC_SliderHandle, ui->slider);
+
+            if(!handleRect.contains(mouseEvent->pos()))
+            {
+                // 点击了轨道（非滑块区域），直接计算位置并跳转
+                int64_t range = ui->slider->maximum() - ui->slider->minimum();
+                int64_t pos = ui->slider->minimum() + mouseEvent->pos().x() * range / ui->slider->width();
+                pos = qBound(static_cast<int64_t>(ui->slider->minimum()),
+                             pos,
+                             static_cast<int64_t>(ui->slider->maximum()));
+                ui->slider->setValue(static_cast<int>(pos));
+                onProgressBarClicked(pos);
+                return true;  // 拦截：不让 QSlider 自己处理，避免触发 sliderPressed
+            }
+            // 点击了滑块本身，不拦截，让 sliderPressed/sliderMoved/sliderReleased 信号正常发射
         }
-        return QWidget::eventFilter(watched, event);
     }
     return false;
 }
@@ -266,6 +299,35 @@ void Widget::onProgressBarClicked(const int64_t &pos)
 {
     int64_t durPos = mAudioDecoder->getDuration() * pos /100;
     seekTo(durPos);
+}
+
+void Widget::onProgressBarPressed()
+{
+    mIsSeeking = true;
+    mUpdateTimer->stop();
+    qDebug() << "slide pressed";
+}
+
+void Widget::onProgressBarMoved(const int64_t &pos)
+{
+    if(mIsSeeking)
+    {
+      int64_t timePos = mAudioDecoder->getDuration() * pos/100;
+      ui->label->setText(formatTime(timePos/1000) + "/" + formatTime(mAudioDecoder->getDuration()/1000));
+       qDebug() << "slide moved";
+    }
+}
+
+void Widget::onProgressBarRleased()
+{
+    if(mIsSeeking)
+    {
+        int64_t timePos = mAudioDecoder->getDuration() * ui->slider->value() / 100;
+        seekTo(timePos);
+        mIsSeeking = false;
+        mUpdateTimer->start();
+         qDebug() << "slide released";
+    }
 }
 
 QString Widget::formatTime(int64_t ms)
