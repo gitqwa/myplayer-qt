@@ -218,12 +218,33 @@ void Widget::stop()
 
 void Widget::seekTo(const int64_t &durPos)
 {
-    pause();
+    // Bug11修复：seek 场景不走 pause()/play() 路径，避免 mPausedTime 补偿逻辑干扰
+    // 思路：只投递 seek 标志给两路解码线程，它们会在 run() 中异步处理
+    // 视频 / 音频线程各自 seek 完后会重置自己的时间基准（audioClock、mStartTime），
+    // 下一帧的 pts 同步会自动对齐到新位置，不需要主线程做任何额外补偿
+
+    // 如果当前是暂停状态，也通知两路解码器继续跑（否则 run() 一直在 sleep，seek 标志无法被消费）
+    bool wasPlaying = (mVideoDecoder->getState() == VideoDecoder::PlayingState);
+
+    // 设置 seek 目标（异步，run() 下次循环会消费）
     mVideoDecoder->seek(durPos);
     mAudioDecoder->seek(durPos);
+
+    // 如果之前暂停着，先恢复两路解码线程，让它们可以消费 seek 标志
+    // 如果正在播放，什么都不用做，run() 会自然处理
+    if(!wasPlaying)
+    {
+        // 解码线程需要 PlayingState 才会处理 seek 标志，暂时恢复
+        mVideoDecoder->play();
+        mAudioDecoder->play();
+        mAudioPlayer->resume();
+        QMetaObject::invokeMethod(mAudioPlayer, "resumeSink", Qt::QueuedConnection);
+        ui->btn_start->setText("paused");
+        mUpdateTimer->start();
+    }
+
     ui->slider->setValue(durPos * 100 / mAudioDecoder->getDuration());
     ui->label->setText(formatTime(durPos/1000) + "/" + formatTime(mAudioDecoder->getDuration()/1000));
-    play();
 }
 
 void Widget::updateProgressBar()

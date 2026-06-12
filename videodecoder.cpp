@@ -122,6 +122,9 @@ void VideoDecoder::run()
                 int64_t targetPos = av_rescale_q(mSeekPos, AV_TIME_BASE_Q, mFormatCtx->streams[mVideoStreamIndex]->time_base);
                 av_seek_frame(mFormatCtx, mVideoStreamIndex, targetPos, AVSEEK_FLAG_BACKWARD);
                 avcodec_flush_buffers(mVideoCodecCtx);
+                // Bug11修复：seek 后重置 mStartTime（无音频时的兜底同步用）
+                // 虽然有音频主时钟，但 mStartTime 在 else 分支仍被使用，也需同步重置
+                mStartTime = av_gettime() - mSeekPos;
                 mIsSeeking = false;
                 qDebug() << "seek video to " << mSeekPos;
             }

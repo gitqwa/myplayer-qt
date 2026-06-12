@@ -196,6 +196,14 @@ void AudioDecoder::run()
                 int64_t targetPts = av_rescale_q(mSeekPos, AV_TIME_BASE_Q, mFormatCtx->streams[mAudioStreamIndex]->time_base);
                 av_seek_frame(mFormatCtx, mAudioStreamIndex, targetPts, AVSEEK_FLAG_BACKWARD);
                 avcodec_flush_buffers(mAudioCodecCtx);
+                // Bug11修复：seek 后重置音频时钟到目标位置
+                // mAudioClock 必须设为 seekPos，否则 VideoDecoder::getAudioClock()
+                // 返回的还是旧的累计值，视频会误判为"自己大幅超前"并一直 sleep → 卡顿
+                {
+                    QMutexLocker stateLock(&mStateMutex);
+                    mAudioBaseTime = av_gettime() - mSeekPos;
+                    mAudioClock = mSeekPos;
+                }
                 mIsSeeking = false;
                 qDebug() << "seek audio to " << mSeekPos;
             }
