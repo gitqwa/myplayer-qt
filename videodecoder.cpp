@@ -120,13 +120,26 @@ void VideoDecoder::run()
             if(mIsSeeking)
             {
                 int64_t targetPos = av_rescale_q(mSeekPos, AV_TIME_BASE_Q, mFormatCtx->streams[mVideoStreamIndex]->time_base);
-                av_seek_frame(mFormatCtx, mVideoStreamIndex, targetPos, AVSEEK_FLAG_BACKWARD);
+                int ret = av_seek_frame(mFormatCtx, mVideoStreamIndex, targetPos, AVSEEK_FLAG_BACKWARD);
                 avcodec_flush_buffers(mVideoCodecCtx);
-                // Bug11修复：seek 后重置 mStartTime（无音频时的兜底同步用）
-                // 虽然有音频主时钟，但 mStartTime 在 else 分支仍被使用，也需同步重置
-                mStartTime = av_gettime() - mSeekPos;
+                // Bug12修复：seek 后重置时间基准
+                // 同时丢弃当前 packet（其 pts 属于旧位置，不应继续送解码器）
+                if(packet) av_packet_unref(packet);
+                {
+                    QMutexLocker stateLock(&mStateMutex);
+                    mStartTime = av_gettime() - mSeekPos;
+                }
                 mIsSeeking = false;
-                qDebug() << "seek video to " << mSeekPos;
+                // Bug12/Bug15修复：seek 之后凡是 pts < mSeekPos 的帧都丢
+                // 原因1：av_seek_frame(BACKWARD) 跳到最近关键帧，关键帧 pts 一定 <= 目标；
+                //        flush + 重排序后，前几帧的 pts 都可能 < mSeekPos，仅丢 1 帧不够
+                // 原因2（多次快速 seek 场景）：audio 线程 seek 跑得比 video 线程快，
+                //        video 还在显示 seek 前的旧帧时 audioClock 已更新到新位置，
+                //        diff 会瞬间算成 +10s+ 并触发 av_usleep(diff-40000) 直接卡死几秒
+                // 修法：直接把 mNeedDropFramesUntilUs 设为 mSeekPos，video 持续丢帧直到
+                //        framePtsUs >= mSeekPos 才送显，天然避开"用旧帧算 diff"的问题
+                mNeedDropFramesUntilUs = mSeekPos;
+                qDebug() << "seek video to" << mSeekPos << "ret=" << ret;
             }
         }
         int ret = av_read_frame(mFormatCtx, packet);
@@ -170,6 +183,28 @@ void VideoDecoder::run()
                 }
                 if(currentState == PlayingState)
                 {
+                    // Bug12/Bug15修复：seek 后持续丢弃 pts < mSeekPos 的帧（不只丢 1 帧）
+                    // 关键点：必须在算 diff 之前判断！否则旧帧 + 新 audioClock 会算出
+                    // 巨大的正 diff，触发 av_usleep(几秒) 让视频卡住
+                    int64_t framePtsUsForCheck = 0;
+                    bool frameHasPts = (frame->pts != AV_NOPTS_VALUE);
+                    if(frameHasPts)
+                    {
+                        framePtsUsForCheck = frame->pts * av_q2d(mTimeBase) * 1000000;
+                    }
+                    if(mNeedDropFramesUntilUs >= 0 && frameHasPts &&
+                       framePtsUsForCheck < mNeedDropFramesUntilUs)
+                    {
+                        // 旧帧或 seek 目标位置之前的帧，直接丢弃
+                        av_frame_unref(frame);
+                        continue;
+                    }
+                    // 收到一帧 pts >= mSeekPos 的新帧，关闭"持续丢弃"开关
+                    if(mNeedDropFramesUntilUs >= 0)
+                    {
+                        mNeedDropFramesUntilUs = -1;
+                    }
+
                     // ret == 0：成功收到一帧，立即处理
                     QImage image = convertFrameToQImage(frame);
                     if(!image.isNull())
@@ -184,11 +219,23 @@ void VideoDecoder::run()
                                 // Bug10修复：以音频为主时钟做音视频同步
                                 int64_t audioClockUs = mAudioDecoder->getAudioClock();
                                 int64_t diff = videoPtsUs - audioClockUs;
-
-                                // 视频超前于音频：sleep 等待音频赶上
+                                // Bug12修复：debug 打印（带时间戳便于排查多次 seek 场景）
+//                                qDebug() << "[sync] videoPtsUs=" << videoPtsUs/1000
+//                                         << "ms audioClockUs=" << audioClockUs/1000
+//                                         << "ms diff=" << diff/1000 << "ms";
+                                // Bug15修复：给 video 同步的 sleep 加硬上限
+                                // 即使算出来 diff=+10s+，也最多 sleep 200ms 然后放行
+                                // 原因：多次快速 seek 时 video/audio 线程时序不一致，
+                                //        旧帧 + 新 audioClock 会瞬间算出巨大正 diff；
+                                //        不设上限就会 av_usleep(几秒) 直接卡死视频
+                                // （丢帧逻辑已经能拦住"pts < mSeekPos"的旧帧，
+                                //   这里再设 sleep 上限是双重保险，拦住"算 diff 时钟轻微
+                                //   不一致"的次要情况）
                                 if(diff > 40000)  // 超前超过 40ms
                                 {
-                                    av_usleep(diff - 40000);
+                                    int64_t sleepUs = diff - 40000;
+                                    if(sleepUs > 200000) sleepUs = 200000;  // 硬上限 200ms
+                                    av_usleep(sleepUs);
                                 }
                                 // 视频滞后于音频超过 100ms：丢弃该帧
                                 else if(diff < -100000)

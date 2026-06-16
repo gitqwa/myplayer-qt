@@ -76,6 +76,12 @@ private:
     QMutex  mSeekMutex;
     bool    mIsSeeking = false;
     int64_t mSeekPos = 0;
+
+    // Bug12/Bug15修复：seek 后持续丢弃 pts 小于 mSeekPos 的帧（不只丢一帧）
+    // 原因：av_seek_frame(BACKWARD) 跳到的是最近关键帧，关键帧 pts 一定 <= 目标位置；
+    // flush + 重排序后，receive_frame 返回的前几帧 pts 都可能 < mSeekPos，只丢 1 帧不够
+    // -1 表示不丢帧；>=0 表示持续丢弃直到 framePtsUs >= 该值（单位 us）
+    int64_t mNeedDropFramesUntilUs = -1;
 };
 
 #endif // VIDEODECODER_H

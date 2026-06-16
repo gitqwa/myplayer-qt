@@ -39,6 +39,9 @@ public:
     // Bug10：提供当前音频播放时钟（微秒），供 VideoDecoder 做音视频同步
     int64_t getAudioClock();
 
+    // Bug13修复：重置 swr 上下文（seek 后清掉缓存，避免陈旧 PCM 数据影响 mAudioClock 累计）
+    void resetSwrContext();
+
 signals:
     void audioDataReady(const QByteArray &pcmData);
 protected:
@@ -72,6 +75,10 @@ private:
     QMutex mSeekMutex;
     bool   mIsSeeking = false;
     int64_t mSeekPos = 0;//us
+
+    // Bug12修复：seek 后丢弃首帧的音频累计时钟（与 frame->pts 推算的真实位置同步）
+    int64_t mFirstFramePtsUs = 0;  // 重新解码后第一帧的 pts（用于校准 mAudioClock）
+    bool    mNeedCalibrateClock = false;  // 重新解码后第一帧时用 frame->pts 校准 mAudioClock
 };
 
 #endif // AUDIODECODER_H
